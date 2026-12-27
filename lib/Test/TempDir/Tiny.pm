@@ -12,7 +12,7 @@ our @EXPORT = qw/tempdir in_tempdir/;
 
 use Carp qw/confess/;
 use Cwd qw/abs_path/;
-use Errno qw/EEXIST ENOENT/;
+use Errno qw/EACCES EEXIST EINVAL ENOENT/;
 {
     no warnings 'numeric'; # loading File::Path has non-numeric warnings on 5.8
     use File::Path 2.07 qw/remove_tree/;
@@ -144,15 +144,17 @@ sub _init {
     # under us (perhaps by a parallel test)
 
     for my $n ( 1 .. $TRIES ) {
-        # Failing to mkdir is OK as long as error is EEXIST
+        # Failing to mkdir is OK as long as error is EEXIST, or EACCES on
+        # Windows, which gives that while $ROOT_DIR is being removed
         if ( !mkdir( _untaint($ROOT_DIR) ) ) {
             confess("Couldn't create $ROOT_DIR: $!")
-              unless $! == EEXIST;
+              unless $! == EEXIST || ( $^O eq 'MSWin32' && $! == EACCES );
         }
 
         # Normalize after we know it exists, because abs_path might fail on
         # some platforms if it doesn't exist
-        $ROOT_DIR = abs_path($ROOT_DIR);
+        my $abs_root = abs_path($ROOT_DIR);
+        $ROOT_DIR = $abs_root if defined $abs_root;
 
         # If mkdir succeeds, we're done
         if ( mkdir _untaint($TEST_DIR) ) {
@@ -161,8 +163,9 @@ sub _init {
             return;
         }
 
-        # Anything other than ENOENT is a real error
-        if ( $! != ENOENT ) {
+        # Anything else is a real error.  While $ROOT_DIR is being removed, macOS
+        # gives EINVAL and Windows EACCES
+        if ( $! != ENOENT && $! != EINVAL && !( $^O eq 'MSWin32' && $! == EACCES ) ) {
             confess("Couldn't create $TEST_DIR: $!");
         }
 
